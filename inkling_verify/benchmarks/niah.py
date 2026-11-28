@@ -192,7 +192,8 @@ class NIAH:
         encoder.no_padding()
 
         def count_tokens(text):
-            return len(encoder.encode(text, add_special_tokens=False).ids)
+            # Token budgeting needs neither offsets nor a Python list of token IDs.
+            return len(encoder.encode_batch_fast([text], add_special_tokens=False)[0])
 
         tokens_per_line = measure_tokens_per_line(Random(43), count_tokens, 20)
         rng = Random(42)
