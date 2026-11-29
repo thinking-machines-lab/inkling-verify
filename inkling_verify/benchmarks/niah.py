@@ -282,7 +282,12 @@ class NIAH:
 
 
 def write_grid(output: Path) -> None:
-    manifest = json.loads((output / "run.json").read_text())
+    manifest_path = output / "run.json"
+    if not manifest_path.is_file():
+        raise ValueError(f"No saved NIAH run found in {output}")
+    manifest = json.loads(manifest_path.read_text())
+    if manifest.get("benchmark") != NIAH.name:
+        raise ValueError(f"No saved NIAH run found in {output}")
     case_cells = {
         case_id: tuple(map(int, case_id.split("_")[-3:-1])) for case_id in manifest["examples"]
     }
@@ -322,7 +327,7 @@ def write_grid(output: Path) -> None:
 
 
 def main() -> None:
-    root, prepare, run = parser("niah")
+    root, prepare, run = parser("niah", summarize=True)
     prepare.add_argument(
         "--tokenizer", required=True, help="HF model ID, tokenizer.json, or its directory"
     )
@@ -337,6 +342,9 @@ def main() -> None:
         concurrency=4,
     )
     args = root.parse_args()
+    if args.command == "summarize":
+        write_grid(args.output.resolve())
+        return
     benchmark = NIAH()
     if args.command == "prepare":
         benchmark.prepare(

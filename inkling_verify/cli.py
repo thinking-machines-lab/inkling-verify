@@ -89,6 +89,8 @@ def generation_settings(args: argparse.Namespace, *, prefix: str = "") -> Genera
 
 def parser(
     benchmark: str,
+    *,
+    summarize: bool = False,
 ) -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, argparse.ArgumentParser]:
     root = argparse.ArgumentParser(description=f"Prepare or evaluate {benchmark}.")
     commands = root.add_subparsers(dest="command", required=True)
@@ -112,6 +114,9 @@ def parser(
     evaluate.add_argument(
         "--resume", action="store_true", help="resume identical data and run settings"
     )
+    if summarize:
+        report = commands.add_parser("summarize", help="report results from a saved evaluation")
+        report.add_argument("--output", type=Path, required=True, help="saved run directory")
     return root, prepare, evaluate
 
 

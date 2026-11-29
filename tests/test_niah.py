@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -154,13 +155,15 @@ def test_release_grading_searches_visible_text_without_punctuation_normalization
 
 
 @pytest.mark.parametrize("samples_per_problem", [1, 3])
-def test_grid_preserves_unfinished_and_unstarted_cells(tmp_path, samples_per_problem):
+def test_grid_preserves_unfinished_and_unstarted_cells(tmp_path, samples_per_problem, monkeypatch):
     ids = [
         f"niah_uuid_key_to_value_{context}_{depth}_{index}"
         for context, depth, index in [(512, 0, 1), (512, 0, 2), (512, 50, 3), (1024, 0, 4)]
     ]
     (tmp_path / "run.json").write_text(
-        json.dumps({"examples": ids, "samples_per_problem": samples_per_problem})
+        json.dumps(
+            {"benchmark": "niah", "examples": ids, "samples_per_problem": samples_per_problem}
+        )
     )
     for index, context in [(0, 512), (3, 1024)]:
         for sample_index in range(samples_per_problem):
@@ -176,7 +179,8 @@ def test_grid_preserves_unfinished_and_unstarted_cells(tmp_path, samples_per_pro
                     }
                 )
             )
-    niah.write_grid(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["niah", "summarize", "--output", str(tmp_path)])
+    niah.main()
     cells = json.loads((tmp_path / "grid.json").read_text())
     fields = (
         "context_length",
@@ -205,7 +209,7 @@ def test_grid_preserves_unfinished_and_unstarted_cells(tmp_path, samples_per_pro
 def test_grid_rejects_mismatched_results(tmp_path, changed):
     case_id = "niah_uuid_key_to_value_512_0_1"
     (tmp_path / "run.json").write_text(
-        json.dumps({"examples": [case_id], "samples_per_problem": 1})
+        json.dumps({"benchmark": "niah", "examples": [case_id], "samples_per_problem": 1})
     )
     directory = sample_directory(tmp_path, case_id, 0)
     directory.mkdir(parents=True)
@@ -222,3 +226,11 @@ def test_grid_rejects_mismatched_results(tmp_path, changed):
     )
     with pytest.raises(ValueError, match="Mismatched saved result"):
         niah.write_grid(tmp_path)
+
+
+def test_summarize_rejects_another_benchmark(tmp_path, monkeypatch):
+    (tmp_path / "run.json").write_text(json.dumps({"benchmark": "mmmu-pro-standard-10"}))
+    monkeypatch.setattr(sys, "argv", ["niah", "summarize", "--output", str(tmp_path)])
+    with pytest.raises(ValueError, match="No saved NIAH run found"):
+        niah.main()
+    assert not (tmp_path / "grid.json").exists()

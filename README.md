@@ -97,6 +97,13 @@ python -m inkling_verify.benchmarks.niah run \
   --output results/niah
 ```
 
+To recover `grid.json` after an interrupted run, summarize the saved results offline.
+Unfinished cells include their coverage and provisional accuracy.
+
+```bash
+python -m inkling_verify.benchmarks.niah summarize --output results/niah
+```
+
 ## Tinker
 
 Set `TINKER_API_KEY`, then use Tinker's [Chat Completions](https://tinker-docs.thinkingmachines.ai/tinker/compatible-apis/openai/)
