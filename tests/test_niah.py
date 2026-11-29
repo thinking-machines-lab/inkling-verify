@@ -2,11 +2,13 @@ import hashlib
 import json
 from pathlib import Path
 
+import httpx
 import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
 from inkling_verify.benchmarks import niah
 from inkling_verify.runner import sample_directory
+from inkling_verify.types import Generation
 
 REFERENCE = json.loads((Path(__file__).parent / "fixtures" / "niah_release.json").read_text())
 GRID = {
@@ -222,3 +224,39 @@ def test_grid_rejects_mismatched_results(tmp_path, changed):
     )
     with pytest.raises(ValueError, match="Mismatched saved result"):
         niah.write_grid(tmp_path)
+
+
+async def test_context_rejection_is_unscored_and_shown_in_grid(prepared, sdk_provider, tmp_path):
+    benchmark, _, examples = prepared
+    example = examples[0]
+    message = "The input (4096 tokens) is longer than the model's context length (2048 tokens)."
+    rejection = httpx.Response(400, json={"error": {"message": message}})
+    provider, requests = sdk_provider("openai-completions", [rejection])
+    async with provider:
+        evaluation = await benchmark.evaluate(example, provider, Generation(128), tmp_path)
+
+    assert len(requests) == 1
+    assert evaluation.score is None
+    assert evaluation.details["stop_reason"] == "context_limit"
+    assert evaluation.details["input_tokens"] == 4096
+    assert evaluation.details["context_limit"] == 2048
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({"benchmark": "niah", "examples": [example.id], "samples_per_problem": 1})
+    )
+    result = sample_directory(tmp_path, example.id, 0) / "result.json"
+    result.parent.mkdir(parents=True)
+    result.write_text(
+        json.dumps(
+            {
+                "id": example.id,
+                "sample_index": 0,
+                "score": evaluation.score,
+                "details": evaluation.details,
+            }
+        )
+    )
+    niah.write_grid(tmp_path)
+    cell = json.loads((tmp_path / "grid.json").read_text())[0]
+    assert (cell["expected"], cell["completed"], cell["unscored"]) == (1, 0, 1)
+    assert cell["accuracy"] is None and cell["provisional_accuracy"] is None

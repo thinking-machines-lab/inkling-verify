@@ -17,6 +17,7 @@ from tokenizers import Tokenizer
 
 from inkling_verify.benchmarks.data import read_cache, write_cache
 from inkling_verify.cli import evaluate, parser, positive
+from inkling_verify.context_limits import ContextExhausted
 from inkling_verify.runner import sample_directory, write_json
 from inkling_verify.types import Evaluation, Example, Generation, Message, Provider, Text
 
@@ -260,25 +261,35 @@ class NIAH:
         prompt = Path(example.metadata["prompt_path"]).read_bytes()
         if hashlib.sha256(prompt).hexdigest() != example.metadata["prompt_sha256"]:
             raise ValueError(f"Prompt checksum mismatch: {example.id}")
-        response = await provider.generate((Message("user", (Text(prompt.decode()),)),), generation)
+        details = {
+            key: example.metadata[key]
+            for key in (
+                "context_length",
+                "depth_percent",
+                "sample_index",
+                "prompt_tokens",
+                "target_key",
+            )
+        }
+        try:
+            response = await provider.generate(
+                (Message("user", (Text(prompt.decode()),)),), generation
+            )
+        except ContextExhausted as error:
+            return Evaluation(
+                None,
+                "",
+                details
+                | {
+                    "stop_reason": "context_limit",
+                    "input_tokens": error.input_tokens,
+                    "context_limit": error.context_limit,
+                },
+            )
         if response.stop_reason == "tool_calls" or response.message.tool_calls:
             raise ValueError("NIAH requested no tools but received a tool call")
         correct, answer = grade_response(example.target, response.text)
-        return Evaluation(
-            float(correct),
-            answer,
-            {
-                key: example.metadata[key]
-                for key in (
-                    "context_length",
-                    "depth_percent",
-                    "sample_index",
-                    "prompt_tokens",
-                    "target_key",
-                )
-            }
-            | {"stop_reason": response.stop_reason},
-        )
+        return Evaluation(float(correct), answer, details | {"stop_reason": response.stop_reason})
 
 
 def write_grid(output: Path) -> None:
@@ -293,6 +304,7 @@ def write_grid(output: Path) -> None:
             "depth_percent": cell[1],
             "expected": count * samples_per_problem,
             "completed": 0,
+            "unscored": 0,
             "correct": 0,
         }
         for cell, count in Counter(case_cells.values()).items()
@@ -312,8 +324,11 @@ def write_grid(output: Path) -> None:
                         f"Mismatched saved result for {case_id}, sample {sample_index}"
                     )
                 cell = cells[cell_key]
-                cell["completed"] += 1
-                cell["correct"] += result["score"]
+                if result["score"] is None:
+                    cell["unscored"] += 1
+                else:
+                    cell["completed"] += 1
+                    cell["correct"] += result["score"]
     for cell in cells.values():
         score = cell["correct"] / cell["completed"] if cell["completed"] else None
         cell["accuracy"] = score if cell["completed"] == cell["expected"] else None
